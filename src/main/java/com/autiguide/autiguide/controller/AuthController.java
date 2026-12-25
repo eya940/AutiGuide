@@ -6,6 +6,7 @@ import com.autiguide.autiguide.repository.AdminRepository;
 import com.autiguide.autiguide.repository.ParentRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 import java.time.LocalDate;
 import java.util.Map;
@@ -19,6 +20,7 @@ public class AuthController {
 
     private final ParentRepository parentRepository;
     private final AdminRepository adminRepository;
+    private final PasswordEncoder passwordEncoder;
 
     @PostMapping("/login")
     public ResponseEntity<?> login(@RequestBody Map<String, String> body) {
@@ -28,7 +30,7 @@ public class AuthController {
         // Vérifier Admin
         Optional<Admin> admin = adminRepository.findByEmail(email);
         if (admin.isPresent() &&
-                admin.get().getMotDePasse().equals(motDePasse)) {
+                motDePasseValide(motDePasse, admin.get().getMotDePasse())) {
             return ResponseEntity.ok(Map.of(
                     "id", admin.get().getId(),
                     "nom", admin.get().getNom(),
@@ -41,7 +43,7 @@ public class AuthController {
         // Vérifier Parent
         Optional<Parent> parent = parentRepository.findByEmail(email);
         if (parent.isPresent() &&
-                parent.get().getMotDePasse().equals(motDePasse)) {
+                motDePasseValide(motDePasse, parent.get().getMotDePasse())) {
             return ResponseEntity.ok(Map.of(
                     "id", parent.get().getId(),
                     "nom", parent.get().getNom(),
@@ -64,6 +66,7 @@ public class AuthController {
             );
         }
         parent.setDateInscription(LocalDate.now());
+        parent.setMotDePasse(passwordEncoder.encode(parent.getMotDePasse()));
         Parent saved = parentRepository.save(parent);
         return ResponseEntity.ok(Map.of(
                 "id", saved.getId(),
@@ -72,5 +75,17 @@ public class AuthController {
                 "email", saved.getEmail(),
                 "role", "PARENT"
         ));
+    }
+
+    private boolean motDePasseValide(String motSaisi, String motEnregistre) {
+        if (motEnregistre == null) {
+            return false;
+        }
+        if (motEnregistre.startsWith("$2a$") ||
+                motEnregistre.startsWith("$2b$") ||
+                motEnregistre.startsWith("$2y$")) {
+            return passwordEncoder.matches(motSaisi, motEnregistre);
+        }
+        return motEnregistre.equals(motSaisi);
     }
 }

@@ -20,6 +20,7 @@ public interface QuestionnaireRepository extends JpaRepository<Questionnaire, Lo
      * @param age âge de l'enfant en années
      * @return liste des questionnaires correspondants
      */
+    //Requête JPQL (similaire à SQL mais sur les entités Java)
     @Query("SELECT q FROM Questionnaire q WHERE :age BETWEEN q.ageMin AND q.ageMax")
     List<Questionnaire> findByAgeEnfant(@Param("age") int age);
 }

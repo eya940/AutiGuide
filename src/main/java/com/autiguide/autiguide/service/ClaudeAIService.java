@@ -1,3 +1,4 @@
+
 package com.autiguide.autiguide.service;
 
 import com.autiguide.autiguide.entity.NiveauRisque;
@@ -7,19 +8,10 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
+
 import java.util.List;
 import java.util.Map;
 
-/**
- * Service IA utilisant Google Gemini API.
- *
- * L'IA est utilisée UNIQUEMENT pour :
- * 1. Générer le plan personnalisé (adapté à la tranche d'âge)
- * 2. Générer les conseils du suivi journalier (adaptés à l'âge)
- *
- * L'IA NE génère PAS les questions (fixes en DB).
- * L'IA NE calcule PAS le score (logique Java pure dans ResultatService).
- */
 @Service
 @Slf4j
 public class ClaudeAIService {
@@ -32,19 +24,10 @@ public class ClaudeAIService {
 
     private final RestTemplate restTemplate = new RestTemplate();
 
-    // ════════════════════════════════════════════════════════════════════════
-    // 1. Générer le plan personnalisé — adapté à la tranche d'âge
-    // ════════════════════════════════════════════════════════════════════════
+    // =========================================================
+    // 1. PLAN PERSONNALISE
+    // =========================================================
 
-    /**
-     * Génère un plan personnalisé adapté à la tranche d'âge de l'enfant.
-     *
-     * @param resultat  résultat du questionnaire (score + niveau)
-     * @param questions liste des questions posées
-     * @param reponses  liste des réponses (true=Oui, false=Non)
-     * @param age       âge de l'enfant en années
-     * @return plan personnalisé en texte
-     */
     public String genererPlanPersonnalise(
             Resultat resultat,
             List<String> questions,
@@ -54,233 +37,309 @@ public class ClaudeAIService {
         int score = resultat.getScore();
         NiveauRisque niveau = resultat.getNiveauRisque();
 
-        // Construire le résumé des réponses
         StringBuilder reponsesFormatees = new StringBuilder();
+
         for (int i = 0; i < questions.size(); i++) {
             reponsesFormatees
-                    .append("- ").append(questions.get(i))
-                    .append(" → ").append(reponses.get(i) ? "Oui" : "Non")
+                    .append("- ")
+                    .append(questions.get(i))
+                    .append(" → ")
+                    .append(reponses.get(i) ? "Oui" : "Non")
                     .append("\n");
         }
 
-        // Construire le prompt adapté à la tranche d'âge
-        String prompt = construirePromptPlan(age, score, niveau, reponsesFormatees.toString());
+        String prompt = construirePromptPlan(
+                age, score, niveau, reponsesFormatees.toString()
+        );
 
-        log.info("Génération plan IA - âge:{} score:{} niveau:{}", age, score, niveau);
+        log.info("Génération plan IA - âge:{} score:{} niveau:{}",
+                age, score, niveau);
+
         return appellerGemini(prompt);
     }
 
-    /**
-     * Surcharge pour compatibilité avec l'ancien code (sans âge explicite).
-     */
     public String genererPlanPersonnalise(
             Resultat resultat,
             List<String> questions,
             List<Boolean> reponses) {
+
         int age = resultat.getEnfant().calculerAge();
-        return genererPlanPersonnalise(resultat, questions, reponses, age);
+
+        return genererPlanPersonnalise(
+                resultat, questions, reponses, age
+        );
     }
 
-    /**
-     * Construit le prompt COMPLET et structuré adapté à la tranche d'âge.
-     * Le plan doit être concret, applicable, avec exemples réels.
-     */
-    private String construirePromptPlan(int age, int score, NiveauRisque niveau, String reponses) {
+    private String construirePromptPlan(
+            int age, int score, NiveauRisque niveau, String reponses) {
 
-        String trancheLabel = age < 3 ? "Nourrisson/Petite enfance (0-3 ans)"
-                            : age < 7 ? "Préscolaire (3-7 ans)"
-                            : "Scolaire (7-12 ans)";
+        String trancheLabel = determinerTrancheAge(age);
 
-        String focusSpecifique = age < 3
-            ? """
-              - Stimulation sensorielle (toucher, vue, ouïe)
-              - Renforcement de l'attachement parent-enfant
-              - Développement moteur et psychomoteur
-              - Encouragement des premiers mots et sons
-              - Routines simples et prévisibles
-              - Jeux sensori-moteurs adaptés
-              """
-            : age < 7
-            ? """
-              - Développement du jeu symbolique et imaginaire
-              - Enrichissement du langage oral
-              - Gestion des émotions (nommer, exprimer)
-              - Compétences sociales de base (partager, attendre son tour)
-              - Routine structurée et visuelle
-              - Activités sensorielles adaptées
-              """
-            : """
-              - Habiletés sociales avancées (conversations, amitié)
-              - Communication verbale et non-verbale
-              - Gestion des transitions et changements
-              - Autonomie scolaire et organisation
-              - Compréhension des règles sociales implicites
-              - Techniques de gestion du stress et des émotions
-              """;
+        String focusSpecifique;
+
+        if (age < 3) {
+            focusSpecifique = """
+                    Stimulation sensorielle, attachement,
+                    développement moteur, premiers mots,
+                    routines simples et jeux sensoriels.
+                    """;
+        } else if (age < 7) {
+            focusSpecifique = """
+                    Jeu symbolique, langage oral,
+                    gestion des émotions, socialisation,
+                    routines visuelles et activités adaptées.
+                    """;
+        } else {
+            focusSpecifique = """
+                    Habiletés sociales, conversations,
+                    communication, autonomie scolaire,
+                    organisation, règles sociales,
+                    gestion du stress et des émotions.
+                    """;
+        }
 
         return """
-            Tu es un expert en accompagnement des enfants avec TSA (Trouble du Spectre Autistique).
-            
-            PROFIL DE L'ENFANT :
-            - Âge : %d ans — Tranche : %s
-            - Score TSA : %d points de risque
-            - Niveau de risque : %s
-            
-            Réponses au questionnaire :
-            %s
-            
-            MISSION : Génère un plan d'accompagnement COMPLET, STRUCTURÉ et TRÈS CONCRET
-            pour aider les parents à accompagner leur enfant au quotidien.
-            
-            STRUCTURE OBLIGATOIRE (respecte exactement ces 7 sections) :
-            
-            📊 1. ANALYSE SIMPLE ET CLAIRE
-            - Explication du comportement de l'enfant (langage simple pour les parents)
-            - Points de vigilance identifiés
-            - Points positifs à valoriser
-            
-            🏠 2. CONSEILS PRATIQUES À LA MAISON
-            - Organisation de la journée (routine avec horaires)
-            - Gestion des crises (étapes concrètes)
-            - Communication avec l'enfant (phrases exactes à utiliser)
-            - Exemples concrets : "Quand votre enfant fait X, dites Y"
-            
-            🎯 3. ACTIVITÉS ET JEUX ADAPTÉS À L'ÂGE (%d ans)
-            Donne 4 activités PRÉCISES avec pour chacune :
-            • Nom de l'activité
-            • Objectif (communication / concentration / interaction sociale)
-            • Comment jouer (étapes simples)
-            • Durée recommandée
-            Focus sur : %s
-            
-            👥 4. INTERACTION SOCIALE
-            - Comment aider l'enfant à se faire des amis
-            - Exercices simples (ex: dire bonjour, attendre son tour, partager)
-            - Mise en situation avec exemples de dialogue
-            
-            🏫 5. CONSEILS POUR L'ÉCOLE / LA MATERNELLE
-            - Comment collaborer avec l'enseignant
-            - Aménagements possibles en classe
-            - Suivi du progrès à la maison
-            
-            🚨 6. PLAN D'ACTION EN CAS DE DIFFICULTÉ
-            - Que faire en cas de crise (étapes 1-2-3)
-            - Techniques de calme (respiration, espace calme)
-            - Erreurs courantes à éviter absolument
-            
-            📅 7. MINI PLANNING HEBDOMADAIRE
-            Crée un exemple de planning simple pour une semaine :
-            - Lundi à Vendredi : activités + moments de repos + routines
-            - Weekend : activités familiales adaptées
-            
-            STYLE OBLIGATOIRE :
-            - Langage simple et bienveillant (compréhensible par tous les parents)
-            - Titres clairs avec emojis
-            - Bullet points pour chaque conseil
-            - Exemples CONCRETS et RÉELS (pas de généralités)
-            - Ton encourageant et positif
-            
-            ⚠️ Termine par : "Ce plan est un outil d'accompagnement. Il ne remplace pas un diagnostic médical. Consultez un professionnel de santé spécialisé."
-            """.formatted(age, trancheLabel, score, niveau, reponses, age, focusSpecifique);
+                Tu es un assistant d'accompagnement des enfants.
+
+                PROFIL DE L'ENFANT :
+                - Âge : %d ans
+                - Tranche : %s
+                - Score : %d
+                - Niveau : %s
+
+                Réponses :
+                %s
+
+                IMPORTANT :
+                Adapte strictement les activités à l'âge réel.
+                Ne propose jamais des activités pour bébé
+                à un enfant de 7 ans ou plus.
+                Ne présente jamais le score comme un diagnostic.
+
+                DOMAINES À PRIVILÉGIER :
+                %s
+
+                Génère un plan structuré avec les sections suivantes :
+
+                📊 1. ANALYSE SIMPLE ET CLAIRE
+                - Points de vigilance
+                - Points positifs
+
+                🏠 2. CONSEILS PRATIQUES À LA MAISON
+                - Organisation de la journée
+                - Communication
+                - Gestion des difficultés
+
+                🎯 3. ACTIVITÉS ADAPTÉES À L'ÂGE (%d ans)
+                Donne 4 activités avec :
+                - Nom
+                - Objectif
+                - Étapes
+                - Durée
+
+                👥 4. INTERACTION SOCIALE
+                - Exercices sociaux
+                - Exemples de dialogue
+
+                🏫 5. CONSEILS POUR L'ÉCOLE
+                - Collaboration avec l'enseignant
+                - Aménagements possibles
+
+                🚨 6. PLAN D'ACTION EN CAS DE DIFFICULTÉ
+                - Étapes concrètes
+                - Techniques de calme
+
+                📅 7. MINI PLANNING HEBDOMADAIRE
+                - Activités de la semaine
+                - Temps de repos
+                - Activités du weekend
+
+                Utilise un français simple, bienveillant et concret.
+
+                Termine par :
+                Ce plan est un outil d'accompagnement.
+                Il ne remplace pas un diagnostic médical.
+                Consultez un professionnel de santé spécialisé.
+                """.formatted(
+                age, trancheLabel, score, niveau,
+                reponses, focusSpecifique, age
+        );
     }
 
-    // ════════════════════════════════════════════════════════════════════════
-    // 2. Générer les conseils du suivi journalier — adaptés à l'âge
-    // ════════════════════════════════════════════════════════════════════════
+    // =========================================================
+    // 2. CONSEILS DU SUIVI JOURNALIER
+    // =========================================================
 
-    /**
-     * Génère des conseils personnalisés pour le suivi journalier,
-     * adaptés à l'âge de l'enfant et aux indicateurs du jour.
-     *
-     * @param score         score TSA global de l'enfant
-     * @param niveau        niveau de risque (FAIBLE/MOYEN/ELEVE)
-     * @param age           âge de l'enfant (pour adapter les conseils)
-     * @param sommeil       qualité du sommeil (1-5)
-     * @param comportement  niveau de comportement (1-5)
-     * @param communication niveau de communication (1-5)
-     * @param crises        nombre de crises dans la journée
-     * @return conseils personnalisés en texte
-     */
     public String genererConseilsSuivi(
-            int score, NiveauRisque niveau, int age,
-            int sommeil, int comportement,
-            int communication, int crises) {
+            int score,
+            NiveauRisque niveau,
+            int age,
+            int sommeil,
+            int comportement,
+            int communication,
+            int crises) {
 
+        String tranche = determinerTrancheAge(age);
         String focusAge = determinerFocusSuivi(age);
 
         String prompt = """
-            Tu es un expert en accompagnement des enfants TSA.
-            Enfant de %d ans — Score TSA : %d — Niveau : %s
-            Indicateurs du jour :
-            - Sommeil : %d/5
-            - Comportement : %d/5
-            - Communication : %d/5
-            - Nombre de crises : %d
-            Focus adapté à l'âge : %s
-            Génère en français :
-            1. Analyse de la journée (points positifs + points à améliorer)
-            2. Conseils immédiats (3 conseils pratiques adaptés à l'âge)
-            3. Routine du soir recommandée
-            4. Activités pour demain (3 activités adaptées à l'âge)
-            5. Message d'encouragement pour les parents
-            Utilise des emojis et un ton chaleureux et bienveillant.
-            """.formatted(age, score, niveau, sommeil, comportement, communication, crises, focusAge);
+                Tu es un assistant spécialisé dans
+                l'accompagnement quotidien des enfants.
 
-        log.info("Génération conseils suivi - âge:{} score:{}", age, score);
+                TYPE DE DEMANDE : SUIVI_QUOTIDIEN
+
+                PROFIL DE L'ENFANT :
+                - Âge réel : %d ans
+                - Tranche d'âge : %s
+                - Score : %d
+                - Niveau : %s
+
+                INDICATEURS DU JOUR :
+                - Sommeil : %d/5
+                - Comportement : %d/5
+                - Communication : %d/5
+                - Nombre de crises : %d
+
+                FOCUS ADAPTÉ À L'ÂGE :
+                %s
+
+                RÈGLES OBLIGATOIRES :
+                - Respecte strictement l'âge réel de l'enfant.
+                - Si l'enfant a 7 ans ou plus,
+                  utilise toujours "votre enfant".
+                - Ne dis jamais "votre bébé" pour un enfant
+                  de 7 ans ou plus.
+                - Ne propose aucune activité 0-3 ans
+                  à un enfant de 7 ans ou plus.
+                - Les conseils doivent être concrets et adaptés
+                  à la vie scolaire et familiale.
+                - Ne présente pas ces observations comme un diagnostic.
+
+                GÉNÈRE EN FRANÇAIS :
+
+                📊 1. ANALYSE DE LA JOURNÉE
+                - Points positifs
+                - Points à améliorer
+
+                🏠 2. CONSEILS IMMÉDIATS
+                - Trois conseils pratiques adaptés à l'âge
+
+                🌙 3. ROUTINE DU SOIR
+                - Conseils adaptés à l'âge
+
+                🎯 4. ACTIVITÉS POUR DEMAIN
+                - Trois activités adaptées à l'âge
+                - Objectif et durée de chaque activité
+
+                ❤️ 5. MESSAGE D'ENCOURAGEMENT
+                - Message positif pour les parents
+
+                Utilise des emojis et un ton chaleureux.
+                """.formatted(
+                age, tranche, score, niveau,
+                sommeil, comportement, communication, crises,
+                focusAge
+        );
+
+        log.info(
+                "Génération conseils suivi - âge:{} tranche:{} score:{}",
+                age, tranche, score
+        );
+
         return appellerGemini(prompt);
     }
 
-    /**
-     * Surcharge sans âge (compatibilité avec l'ancien code).
-     */
     public String genererConseilsSuivi(
-            int score, NiveauRisque niveau,
-            int sommeil, int comportement,
-            int communication, int crises) {
-        // Âge par défaut : 3 ans (tranche préscolaire)
-        return genererConseilsSuivi(score, niveau, 3, sommeil, comportement, communication, crises);
+            int score,
+            NiveauRisque niveau,
+            int sommeil,
+            int comportement,
+            int communication,
+            int crises) {
+
+        // Compatibilité avec l'ancien code.
+        // L'âge réel doit être transmis par le service appelant.
+        return genererConseilsSuivi(
+                score, niveau, 3,
+                sommeil, comportement, communication, crises
+        );
     }
 
-    /**
-     * Détermine le focus des conseils selon la tranche d'âge.
-     */
     private String determinerFocusSuivi(int age) {
-        if (age < 3)  return "routine, sommeil, stimulation sensorielle, attachement";
-        if (age < 7)  return "émotions, jeu symbolique, communication, socialisation";
-        return "autonomie, règles sociales, école, gestion du stress";
+
+        if (age < 3) {
+            return """
+                    Nourrisson 0-3 ans :
+                    sommeil, routines, stimulation sensorielle,
+                    développement moteur.
+                    """;
+        }
+
+        if (age < 7) {
+            return """
+                    Préscolaire 3-6 ans :
+                    émotions, jeu symbolique,
+                    communication, socialisation.
+                    """;
+        }
+
+        return """
+                Scolaire 7-12 ans :
+                autonomie, règles sociales,
+                école, organisation,
+                gestion du stress et des émotions.
+                """;
     }
 
-    // ════════════════════════════════════════════════════════════════════════
-    // 3. Générer des questions par IA (conservé pour compatibilité admin)
-    // ════════════════════════════════════════════════════════════════════════
+    // =========================================================
+    // 3. GENERATION DES QUESTIONS IA
+    // =========================================================
 
-    /**
-     * Génère des questions par IA (utilisé uniquement par l'admin).
-     * Les questions du questionnaire parent sont fixes en DB.
-     */
     public String genererQuestionsIA(int ageEnfant) {
-        String trancheAge = determinerTrancheAge(ageEnfant);
-        String prompt = """
-            Tu es un expert en dépistage TSA basé sur le DSM-5.
-            Génère exactement 10 questions adaptées à un enfant de %d ans (%s).
-            Règles :
-            - Réponse Oui ou Non uniquement
-            - Language simple pour les parents
-            - Couvrir : communication, social, comportements répétitifs, sensorialité
-            Réponds UNIQUEMENT en JSON valide sans texte avant ou après :
-            [{"ordre": 1, "contenu": "Question ?", "domaine": "communication"}]
-            """.formatted(ageEnfant, trancheAge);
 
-        log.info("Génération questions IA pour âge {} ans (admin)", ageEnfant);
+        String trancheAge = determinerTrancheAge(ageEnfant);
+
+        String prompt = """
+                Tu es un assistant spécialisé dans
+                la création de questions adaptées à l'âge.
+
+                Génère exactement 10 questions pour
+                un enfant de %d ans (%s).
+
+                Règles :
+                - Réponse Oui ou Non uniquement.
+                - Langage simple pour les parents.
+                - Couvrir communication, social,
+                  comportements répétitifs et sensorialité.
+
+                Réponds UNIQUEMENT en JSON valide :
+
+                [
+                  {
+                    "ordre": 1,
+                    "contenu": "Question ?",
+                    "domaine": "communication"
+                  }
+                ]
+                """.formatted(ageEnfant, trancheAge);
+
+        log.info("Génération questions IA pour âge {} ans", ageEnfant);
+
         return appellerGemini(prompt);
     }
 
-    // ════════════════════════════════════════════════════════════════════════
-    // Appel API Google Gemini
-    // ════════════════════════════════════════════════════════════════════════
+    // =========================================================
+    // 4. APPEL API GEMINI
+    // =========================================================
 
     private String appellerGemini(String prompt) {
+
         try {
+            if (geminiApiKey == null || geminiApiKey.isBlank()) {
+                log.warn("Clé Gemini non configurée : utilisation du plan de secours");
+                return mockReponse(prompt);
+            }
+
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
 
@@ -293,258 +352,357 @@ public class ClaudeAIService {
             );
 
             String url = geminiApiUrl + "?key=" + geminiApiKey;
-            HttpEntity<Map<String, Object>> request = new HttpEntity<>(body, headers);
+
+            HttpEntity<Map<String, Object>> request =
+                    new HttpEntity<>(body, headers);
 
             ResponseEntity<Map> response = restTemplate.exchange(
-                    url, HttpMethod.POST, request, Map.class
+                    url,
+                    HttpMethod.POST,
+                    request,
+                    Map.class
             );
 
-            List<Map> candidates = (List<Map>) response.getBody().get("candidates");
+            if (response.getBody() == null) {
+                throw new IllegalStateException(
+                        "Réponse Gemini vide"
+                );
+            }
+
+            List<Map> candidates =
+                    (List<Map>) response.getBody().get("candidates");
+
+            if (candidates == null || candidates.isEmpty()) {
+                throw new IllegalStateException(
+                        "Aucune réponse Gemini disponible"
+                );
+            }
+
             Map content = (Map) candidates.get(0).get("content");
+
+            if (content == null) {
+                throw new IllegalStateException(
+                        "Contenu Gemini introuvable"
+                );
+            }
+
             List<Map> parts = (List<Map>) content.get("parts");
+
+            if (parts == null || parts.isEmpty()) {
+                throw new IllegalStateException(
+                        "Texte Gemini introuvable"
+                );
+            }
+
             String texte = parts.get(0).get("text").toString();
 
-            log.info("Réponse Gemini reçue avec succès ✅");
+            log.info("Réponse Gemini reçue avec succès");
+
             return texte;
 
         } catch (Exception e) {
-            log.error("Erreur Gemini API : {}", e.getMessage());
+
+            log.error("Erreur Gemini API : {}", e.getMessage(), e);
+
             return mockReponse(prompt);
         }
     }
 
-    // ════════════════════════════════════════════════════════════════════════
-    // Mock si API indisponible
-    // ════════════════════════════════════════════════════════════════════════
+    // =========================================================
+    // 5. REPONSES MOCK SI GEMINI EST INDISPONIBLE
+    // =========================================================
 
     private String mockReponse(String prompt) {
+
+        // Questions JSON
         if (prompt.contains("JSON")) {
             return """
-                [
-                  {"ordre": 1, "contenu": "Votre enfant établit-il un contact visuel ?", "domaine": "communication"},
-                  {"ordre": 2, "contenu": "Répond-il quand on l'appelle par son prénom ?", "domaine": "communication"},
-                  {"ordre": 3, "contenu": "Pointe-t-il du doigt pour montrer quelque chose ?", "domaine": "social"},
-                  {"ordre": 4, "contenu": "Joue-t-il à faire semblant ?", "domaine": "social"},
-                  {"ordre": 5, "contenu": "S'intéresse-t-il aux autres enfants ?", "domaine": "social"},
-                  {"ordre": 6, "contenu": "Imite-t-il les gestes des autres ?", "domaine": "communication"},
-                  {"ordre": 7, "contenu": "A-t-il des comportements répétitifs ?", "domaine": "comportement"},
-                  {"ordre": 8, "contenu": "Est-il hypersensible aux bruits ou textures ?", "domaine": "sensorialité"},
-                  {"ordre": 9, "contenu": "A-t-il un vocabulaire adapté à son âge ?", "domaine": "communication"},
-                  {"ordre": 10, "contenu": "Comprend-il les consignes simples ?", "domaine": "communication"}
-                ]
-                """;
+                    [
+                      {"ordre":1,"contenu":"Votre enfant établit-il un contact visuel ?","domaine":"communication"},
+                      {"ordre":2,"contenu":"Répond-il quand on l'appelle par son prénom ?","domaine":"communication"},
+                      {"ordre":3,"contenu":"Pointe-t-il du doigt pour montrer quelque chose ?","domaine":"social"},
+                      {"ordre":4,"contenu":"Joue-t-il à faire semblant ?","domaine":"social"},
+                      {"ordre":5,"contenu":"S'intéresse-t-il aux autres enfants ?","domaine":"social"},
+                      {"ordre":6,"contenu":"Imite-t-il les gestes des autres ?","domaine":"communication"},
+                      {"ordre":7,"contenu":"A-t-il des comportements répétitifs ?","domaine":"comportement"},
+                      {"ordre":8,"contenu":"Est-il hypersensible aux bruits ou textures ?","domaine":"sensorialité"},
+                      {"ordre":9,"contenu":"A-t-il un vocabulaire adapté à son âge ?","domaine":"communication"},
+                      {"ordre":10,"contenu":"Comprend-il les consignes simples ?","domaine":"communication"}
+                    ]
+                    """;
         }
 
-        // Plan complet structuré (mock riche)
+        // IMPORTANT : traiter le suivi avant le plan.
+        if (prompt.contains("SUIVI_QUOTIDIEN")) {
+
+            if (prompt.contains("Scolaire (7-12 ans)")) {
+                return """
+                        📊 1. ANALYSE DE LA JOURNÉE
+
+                        Votre enfant a vécu une journée qui mérite
+                        une observation bienveillante.
+
+                        Points positifs :
+                        • Les observations quotidiennes permettent
+                          de mieux comprendre ses besoins.
+                        • Chaque progrès mérite d'être valorisé.
+
+                        Points à améliorer :
+                        • Observer les habitudes de sommeil.
+                        • Identifier les situations difficiles.
+
+                        🏠 2. CONSEILS IMMÉDIATS
+
+                        • Félicitez votre enfant pour ses efforts.
+                        • Donnez des consignes courtes et claires.
+                        • Prévoyez une pause calme après l'école.
+
+                        🌙 3. ROUTINE DU SOIR
+
+                        • Préparez les affaires scolaires ensemble.
+                        • Gardez un horaire régulier pour le coucher.
+                        • Proposez une activité calme avant de dormir.
+
+                        🎯 4. ACTIVITÉS POUR DEMAIN
+
+                        Activité 1 : Jeu de société
+                        • Objectif : attendre son tour.
+                        • Durée : 15 à 20 minutes.
+
+                        Activité 2 : Journal des émotions
+                        • Objectif : reconnaître et exprimer ses émotions.
+                        • Durée : 10 minutes.
+
+                        Activité 3 : Puzzle ou construction
+                        • Objectif : concentration et résolution de problèmes.
+                        • Durée : 20 minutes.
+
+                        ❤️ 5. MESSAGE D'ENCOURAGEMENT
+
+                        Chaque petit progrès compte.
+                        Continuez à accompagner votre enfant
+                        avec patience et bienveillance.
+
+                        Ces conseils sont éducatifs et ne remplacent
+                        pas l'avis d'un professionnel de santé.
+                        """;
+            }
+
+            if (prompt.contains("Préscolaire (3-7 ans)")) {
+                return """
+                        📊 1. ANALYSE DE LA JOURNÉE
+
+                        Votre enfant a besoin d'un accompagnement
+                        adapté à son développement.
+
+                        🏠 2. CONSEILS IMMÉDIATS
+
+                        • Encouragez les demandes avec des mots simples.
+                        • Valorisez les efforts et les interactions.
+                        • Prévenez votre enfant avant les transitions.
+
+                        🌙 3. ROUTINE DU SOIR
+
+                        • Gardez un rituel régulier.
+                        • Lisez une petite histoire ensemble.
+
+                        🎯 4. ACTIVITÉS POUR DEMAIN
+
+                        • Jeu de construction : 15 minutes.
+                        • Jeu de reconnaissance des émotions : 10 minutes.
+                        • Jeu de tour de rôle : 15 minutes.
+
+                        ❤️ 5. MESSAGE D'ENCOURAGEMENT
+
+                        Chaque progrès compte. Encouragez votre enfant
+                        avec patience et bienveillance.
+
+                        Ces conseils ne remplacent pas un avis médical.
+                        """;
+            }
+
+            return """
+                    📊 1. ANALYSE DE LA JOURNÉE
+
+                    Votre bébé a besoin d'une observation douce
+                    et adaptée à son âge.
+
+                    🏠 2. CONSEILS IMMÉDIATS
+
+                    • Maintenez une routine régulière.
+                    • Parlez doucement à votre bébé.
+                    • Proposez des interactions adaptées.
+
+                    🌙 3. ROUTINE DU SOIR
+
+                    • Respectez les habitudes de sommeil.
+                    • Privilégiez un environnement calme.
+
+                    🎯 4. ACTIVITÉS POUR DEMAIN
+
+                    • Jeu du miroir.
+                    • Chansons et gestes simples.
+                    • Exploration sensorielle adaptée.
+
+                    ❤️ 5. MESSAGE D'ENCOURAGEMENT
+
+                    Chaque interaction compte.
+
+                    Ces conseils ne remplacent pas un avis médical.
+                    """;
+        }
+
+        // Plan personnalisé scolaire
         if (prompt.contains("Scolaire") || prompt.contains("7-12")) {
             return """
-                📊 1. ANALYSE SIMPLE ET CLAIRE
+                    📊 1. ANALYSE SIMPLE ET CLAIRE
 
-                Votre enfant présente des signes qui méritent une attention bienveillante et un accompagnement adapté.
+                    Votre enfant mérite un accompagnement
+                    adapté à son âge et à ses besoins.
 
-                Points de vigilance identifiés :
-                • Difficultés dans les interactions sociales avec les pairs
-                • Sensibilité aux changements de routine
-                • Comportements répétitifs observés
+                    Points positifs :
+                    • Valorisez ses centres d'intérêt.
+                    • Encouragez ses efforts et ses progrès.
 
-                Points positifs à valoriser :
-                • Capacité de concentration sur ses centres d'intérêt
-                • Mémoire souvent développée
-                • Sincérité et authenticité dans les relations
+                    Points de vigilance :
+                    • Observez les interactions sociales.
+                    • Repérez les difficultés lors des changements.
 
-                🏠 2. CONSEILS PRATIQUES À LA MAISON
+                    🏠 2. CONSEILS PRATIQUES À LA MAISON
 
-                Organisation de la journée :
-                • 7h00 — Réveil avec routine fixe (même ordre chaque matin)
-                • 7h30 — Petit-déjeuner calme, sans écrans
-                • Après l'école — 30 min de décompression avant les devoirs
-                • 20h00 — Routine du soir : bain → lecture → dodo
+                    • Utilisez un planning visuel.
+                    • Annoncez les changements à l'avance.
+                    • Encouragez l'autonomie dans les routines.
 
-                Gestion des crises :
-                1. Restez calme et parlez doucement
-                2. Proposez un espace calme ("Tu veux aller dans ta chambre 5 minutes ?")
-                3. Évitez les discussions pendant la crise
-                4. Après le calme, expliquez simplement ce qui s'est passé
+                    🎯 3. ACTIVITÉS ADAPTÉES (7-12 ans)
 
-                Communication avec l'enfant :
-                • Au lieu de "Arrête ça !" → dites "Je vois que tu es frustré. Respire avec moi."
-                • Au lieu de "Pourquoi tu fais ça ?" → dites "Qu'est-ce qui t'a mis en colère ?"
-                • Annoncez les changements à l'avance : "Dans 10 minutes, on arrête le jeu."
+                    • Jeux de société pour attendre son tour.
+                    • Journal des émotions.
+                    • Puzzle collaboratif.
+                    • Jeux de rôle pour les conversations.
 
-                🎯 3. ACTIVITÉS ET JEUX ADAPTÉS (7-12 ans)
+                    👥 4. INTERACTION SOCIALE
 
-                Activité 1 : Jeu de rôle "La conversation"
-                • Objectif : Améliorer la communication et les interactions sociales
-                • Comment jouer : Simulez des situations du quotidien (commander au restaurant, demander de l'aide)
-                • Durée : 15-20 minutes, 3 fois par semaine
+                    • Entraînez les formules de politesse.
+                    • Organisez des activités en petit groupe.
 
-                Activité 2 : Puzzle collaboratif
-                • Objectif : Développer la concentration et la coopération
-                • Comment jouer : Faites un puzzle ensemble, chacun cherche des pièces d'une couleur
-                • Durée : 20-30 minutes
+                    🏫 5. CONSEILS POUR L'ÉCOLE
 
-                Activité 3 : Jeu de cartes "Uno" ou "Memory"
-                • Objectif : Apprendre à attendre son tour, gérer la frustration
-                • Comment jouer : Jouez en famille avec des règles simples et claires
-                • Durée : 20 minutes
+                    • Collaborez avec l'enseignant.
+                    • Utilisez des consignes claires.
+                    • Prévoyez des pauses si nécessaire.
 
-                Activité 4 : Journal des émotions
-                • Objectif : Identifier et exprimer ses émotions
-                • Comment faire : Chaque soir, dessinez ou écrivez l'émotion du jour
-                • Durée : 10 minutes avant le coucher
+                    🚨 6. PLAN D'ACTION
 
-                👥 4. INTERACTION SOCIALE
+                    • Restez calme.
+                    • Réduisez les stimulations.
+                    • Laissez à l'enfant le temps de retrouver son calme.
 
-                Comment aider votre enfant à se faire des amis :
-                • Organisez des rendez-vous en petit groupe (1-2 enfants max au début)
-                • Choisissez des activités structurées (jeux de société, sport)
-                • Entraînez les formules sociales à la maison : "Bonjour", "Tu veux jouer ?", "C'est ton tour"
+                    📅 7. PLANNING HEBDOMADAIRE
 
-                Exercices pratiques :
-                • Exercice "Bonjour" : Chaque matin, pratiquez le contact visuel + sourire + "Bonjour"
-                • Exercice "Attendre son tour" : Jeux de société en famille chaque soir
-                • Mise en situation : "Si un ami te prend ton jouet, que dis-tu ?"
+                    Alternez école, repos, jeux, activités sociales
+                    et moments en famille.
 
-                🏫 5. CONSEILS POUR L'ÉCOLE
-
-                Collaboration avec l'enseignant :
-                • Demandez un rendez-vous mensuel pour faire le point
-                • Partagez les stratégies qui fonctionnent à la maison
-                • Demandez une place en avant de la classe (moins de distractions)
-
-                Aménagements possibles :
-                • Temps supplémentaire pour les contrôles
-                • Instructions écrites en plus des instructions orales
-                • Espace calme disponible en cas de surcharge sensorielle
-
-                🚨 6. PLAN D'ACTION EN CAS DE DIFFICULTÉ
-
-                En cas de crise :
-                1. Ne pas hausser la voix
-                2. Réduire les stimulations (baisser la lumière, le bruit)
-                3. Proposer un objet réconfortant (doudou, balle anti-stress)
-                4. Attendre que la crise passe avant de parler
-
-                Techniques de calme :
-                • Respiration 4-7-8 : inspirer 4s, retenir 7s, expirer 8s
-                • Espace calme avec coussin, lumière douce et musique douce
-                • Activité physique courte (sauter, courir 5 minutes)
-
-                Erreurs à éviter :
-                ❌ Punir pendant la crise
-                ❌ Forcer le contact physique
-                ❌ Changer la routine sans prévenir
-
-                📅 7. MINI PLANNING HEBDOMADAIRE
-
-                Lundi : École + 30 min jeu libre + Journal des émotions
-                Mardi : École + Activité physique (vélo, natation) + Lecture
-                Mercredi : Activité sociale (ami à la maison) + Jeu de société en famille
-                Jeudi : École + Puzzle ou jeu de construction + Routine calme
-                Vendredi : École + Activité créative (dessin, musique) + Film en famille
-                Samedi : Sortie en nature + Jeu de rôle + Temps libre structuré
-                Dimanche : Préparation de la semaine (planning visuel) + Activité calme
-
-                ⚠️ Ce plan est un outil d'accompagnement. Il ne remplace pas un diagnostic médical. Consultez un professionnel de santé spécialisé.
-                """;
+                    Ce plan est un outil d'accompagnement.
+                    Il ne remplace pas un diagnostic médical.
+                    """;
         }
 
+        // Plan personnalisé préscolaire
         if (prompt.contains("Préscolaire") || prompt.contains("3-7")) {
             return """
+                    📊 1. ANALYSE SIMPLE ET CLAIRE
+
+                    Votre enfant mérite un accompagnement bienveillant.
+
+                    🏠 2. CONSEILS PRATIQUES À LA MAISON
+
+                    • Utilisez un planning visuel.
+                    • Annoncez les transitions.
+                    • Encouragez l'expression des émotions.
+
+                    🎯 3. ACTIVITÉS ADAPTÉES (3-7 ans)
+
+                    • Jeu symbolique.
+                    • Livre des émotions.
+                    • Jeu de construction.
+
+                    👥 4. INTERACTION SOCIALE
+
+                    • Encouragez les jeux à deux.
+                    • Pratiquez les formules sociales.
+
+                    🏫 5. CONSEILS POUR L'ÉCOLE
+
+                    • Échangez avec l'enseignant.
+                    • Prévoyez un espace calme.
+
+                    🚨 6. EN CAS DE DIFFICULTÉ
+
+                    • Restez calme.
+                    • Réduisez les stimulations.
+                    • Laissez du temps à l'enfant.
+
+                    📅 7. PLANNING HEBDOMADAIRE
+
+                    Alternez activités, repos et jeux en famille.
+
+                    Ces conseils ne remplacent pas un avis médical.
+                    """;
+        }
+
+        // Plan personnalisé 0-3 ans
+        return """
                 📊 1. ANALYSE SIMPLE ET CLAIRE
 
-                Votre enfant présente des signes qui méritent une attention bienveillante.
-
-                Points de vigilance :
-                • Développement du langage à stimuler
-                • Interactions sociales à encourager
-                • Gestion des émotions à travailler
-
-                Points positifs :
-                • Curiosité naturelle à valoriser
-                • Capacité d'apprentissage par le jeu
+                Votre bébé mérite un accompagnement doux
+                et adapté à son âge.
 
                 🏠 2. CONSEILS PRATIQUES À LA MAISON
 
-                Routine quotidienne :
-                • Utilisez un tableau visuel avec images pour la journée
-                • Annoncez chaque transition : "Dans 5 minutes, on mange"
-                • Nommez les émotions : "Je vois que tu es en colère"
+                • Maintenez des routines régulières.
+                • Encouragez les interactions adaptées.
 
-                🎯 3. ACTIVITÉS ADAPTÉES (3-7 ans)
+                🎯 3. ACTIVITÉS ADAPTÉES (0-3 ans)
 
-                Activité 1 : Jeu de la dînette
-                • Objectif : Développer le jeu symbolique et le langage
-                • Comment : Faites semblant de cuisiner et manger ensemble
-                • Durée : 20 minutes
-
-                Activité 2 : Livre d'images des émotions
-                • Objectif : Identifier et nommer les émotions
-                • Comment : Regardez ensemble, nommez les visages
-                • Durée : 10 minutes avant le coucher
+                • Jeu du miroir.
+                • Chansons avec gestes.
+                • Jeux sensoriels adaptés.
 
                 👥 4. INTERACTION SOCIALE
-                • Organisez des jeux en binôme avec un enfant calme
-                • Entraînez "Bonjour" et "Au revoir" chaque jour
 
-                🏫 5. CONSEILS POUR LA MATERNELLE
-                • Informez l'enseignant des besoins spécifiques
-                • Demandez un coin calme disponible
+                • Encouragez les interactions quotidiennes.
 
-                🚨 6. EN CAS DE CRISE
-                1. Restez calme
-                2. Proposez un câlin ou un espace calme
-                3. Attendez avant de parler
+                🏫 5. CONSEILS POUR LA CRÈCHE
+
+                • Échangez avec les professionnels.
+
+                🚨 6. EN CAS DE DIFFICULTÉ
+
+                • Restez calme et rassurant.
 
                 📅 7. PLANNING HEBDOMADAIRE
-                Lundi-Vendredi : Routine fixe + 1 activité créative
-                Weekend : Sortie nature + Jeu en famille
 
-                ⚠️ Ce plan est un outil d'accompagnement. Consultez un professionnel de santé.
+                Alternez jeux, repos et routines.
+
+                Ces conseils ne remplacent pas un avis médical.
                 """;
-        }
-
-        // Nourrisson 0-3 ans
-        return """
-            📊 1. ANALYSE SIMPLE ET CLAIRE
-
-            Votre bébé présente des signes qui méritent une attention douce et bienveillante.
-
-            Points de vigilance :
-            • Réponse aux stimulations à observer
-            • Développement du lien d'attachement à renforcer
-
-            Points positifs :
-            • Chaque interaction compte et construit le lien
-
-            🏠 2. CONSEILS PRATIQUES À LA MAISON
-
-            • Parlez constamment à votre bébé en nommant tout
-            • Maintenez une routine prévisible (repas, bain, dodo)
-            • Proposez des jeux sensoriels doux
-
-            🎯 3. ACTIVITÉS ADAPTÉES (0-3 ans)
-
-            Activité 1 : Jeu du miroir
-            • Objectif : Développer la conscience de soi et le contact visuel
-            • Comment : Faites des grimaces devant le miroir ensemble
-            • Durée : 5-10 minutes
-
-            Activité 2 : Bac sensoriel
-            • Objectif : Stimulation tactile et sensorielle
-            • Comment : Bac avec riz, sable, eau tiède — explorez ensemble
-            • Durée : 15 minutes
-
-            📅 7. PLANNING HEBDOMADAIRE
-            Chaque jour : Routine fixe + 2 activités sensorielles + Lecture
-
-            ⚠️ Ce plan est un outil d'accompagnement. Consultez un pédiatre ou spécialiste.
-            """;
     }
 
+    // =========================================================
+    // 6. DETERMINER LA TRANCHE D'AGE
+    // =========================================================
+
     private String determinerTrancheAge(int age) {
-        if (age < 3)  return "0-3 ans - Nourrisson";
-        if (age < 7)  return "3-7 ans - Préscolaire";
-        return "7-12 ans - Scolaire";
+
+        if (age < 3) {
+            return "Nourrisson/Petite enfance (0-3 ans)";
+        }
+
+        if (age < 7) {
+            return "Préscolaire (3-7 ans)";
+        }
+
+        return "Scolaire (7-12 ans)";
     }
 }

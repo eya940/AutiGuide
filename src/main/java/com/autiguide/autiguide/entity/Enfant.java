@@ -35,7 +35,17 @@ public class Enfant {
     @JsonIgnore
     private List<SuiviJournalier> suivis;
 
-    public int calculerAge() {
-        return Period.between(this.dateNaissance, LocalDate.now()).getYears();
+public int calculerAge() {
+    if (this.dateNaissance == null) {
+        return 0;
     }
+
+    if (this.dateNaissance.isAfter(LocalDate.now())) {
+        throw new IllegalArgumentException(
+            "La date de naissance ne peut pas être dans le futur."
+        );
+    }
+
+    return Period.between(this.dateNaissance, LocalDate.now()).getYears();
+}
 }

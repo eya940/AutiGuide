@@ -4,15 +4,7 @@ import jakarta.persistence.*;
 import lombok.*;
 import java.time.LocalDate;
 
-/**
- * Classe mère abstraite pour tous les utilisateurs de l'application.
- * Elle ne peut pas être instanciée directement.
- * Les classes Parent et Admin héritent de cette classe.
- *
- * Stratégie d'héritage : JOINED
- * → Chaque sous-classe a sa propre table en base de données
- * → La table "utilisateurs" contient les champs communs
- */
+
 @Entity
 @Inheritance(strategy = InheritanceType.JOINED)
 @Table(name = "utilisateurs")

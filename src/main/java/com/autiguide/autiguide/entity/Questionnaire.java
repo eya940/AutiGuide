@@ -23,6 +23,6 @@ public class Questionnaire {
     private LocalDate dateCreation;
 
     @OneToMany(mappedBy = "questionnaire", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
-    @JsonIgnore  // ← زيد هذا
+    @JsonIgnore
     private List<Question> questions;
 }

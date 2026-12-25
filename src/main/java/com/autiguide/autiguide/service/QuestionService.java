@@ -1,13 +1,18 @@
+
 package com.autiguide.autiguide.service;
 
 import com.autiguide.autiguide.entity.Question;
 import com.autiguide.autiguide.entity.Questionnaire;
 import com.autiguide.autiguide.repository.QuestionRepository;
 import com.autiguide.autiguide.repository.QuestionnaireRepository;
-import lombok.RequiredArgsConstructor;
-import org.springframework.stereotype.Service;
-import java.util.List;
 import com.autiguide.autiguide.exception.ResourceNotFoundException;
+
+import lombok.RequiredArgsConstructor;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
 
 @Service
 @RequiredArgsConstructor
@@ -16,32 +21,86 @@ public class QuestionService {
     private final QuestionRepository questionRepository;
     private final QuestionnaireRepository questionnaireRepository;
 
+    // Ajouter une seule question
     public Question sauvegarder(Long questionnaireId, Question question) {
-        // Lier la question au questionnaire
+
         Questionnaire questionnaire = questionnaireRepository.findById(questionnaireId)
-                .orElseThrow(() -> new ResourceNotFoundException("Questionnaire", questionnaireId));
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("Questionnaire", questionnaireId));
+
         question.setQuestionnaire(questionnaire);
+
         return questionRepository.save(question);
     }
 
+    // Ajouter toutes les questions d'un questionnaire
+    @Transactional
+    public List<Question> sauvegarderToutes(
+            Long questionnaireId,
+            List<Question> nouvellesQuestions) {
+
+        Questionnaire questionnaire = questionnaireRepository.findById(questionnaireId)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("Questionnaire", questionnaireId));
+
+        // Supprimer les anciennes questions
+        List<Question> anciennes =
+                questionRepository.findByQuestionnaireIdOrderByOrdreAsc(questionnaireId);
+
+        questionRepository.deleteAll(anciennes);
+
+        // Préparer les nouvelles questions
+        for (int i = 0; i < nouvellesQuestions.size(); i++) {
+
+            Question question = nouvellesQuestions.get(i);
+
+            // Générer un nouvel identifiant
+            question.setId(null);
+
+            // Associer la question au questionnaire
+            question.setQuestionnaire(questionnaire);
+
+            // Définir l'ordre automatiquement si nécessaire
+            if (question.getOrdre() <= 0) {
+                question.setOrdre(i + 1);
+            }
+        }
+
+        return questionRepository.saveAll(nouvellesQuestions);
+    }
+
+    // Trouver une question par son identifiant
     public Question trouverParId(Long id) {
+
         return questionRepository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Question", id));
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("Question", id));
     }
 
-    // Récupérer toutes les questions d'un questionnaire triées par ordre
+    // Récupérer les questions d'un questionnaire
     public List<Question> trouverParQuestionnaire(Long questionnaireId) {
-        return questionRepository.findByQuestionnaireIdOrderByOrdre(questionnaireId);
+
+        return questionRepository.findByQuestionnaireIdOrderByOrdreAsc(questionnaireId);
     }
 
+    // Modifier une question
     public Question modifier(Long id, Question qModifiee) {
-        Question q = trouverParId(id);
-        q.setContenu(qModifiee.getContenu());
-        q.setOrdre(qModifiee.getOrdre());
-        return questionRepository.save(q);
+
+        Question question = trouverParId(id);
+
+        question.setContenu(qModifiee.getContenu());
+        question.setOrdre(qModifiee.getOrdre());
+        question.setCategorie(qModifiee.getCategorie());
+        question.setReponseARisque(qModifiee.getReponseARisque());
+
+        return questionRepository.save(question);
     }
 
+    // Supprimer une question
     public void supprimer(Long id) {
-        questionRepository.deleteById(id);
+
+        Question question = trouverParId(id);
+
+        questionRepository.delete(question);
     }
 }

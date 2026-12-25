@@ -1,22 +1,20 @@
+
 package com.autiguide.autiguide.controller;
 
 import com.autiguide.autiguide.dto.AIResponse;
-import com.autiguide.autiguide.entity.*;
-import com.autiguide.autiguide.repository.PlanPersonnaliseRepository;
+import com.autiguide.autiguide.dto.CalculerResultatRequest;
+import com.autiguide.autiguide.dto.ResultatDetailDTO;
+import com.autiguide.autiguide.entity.PlanPersonnalise;
+import com.autiguide.autiguide.entity.Resultat;
 import com.autiguide.autiguide.service.ResultatService;
+
 import lombok.RequiredArgsConstructor;
+
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
-import java.util.List;
-import java.util.Map;
-import com.autiguide.autiguide.exception.ResourceNotFoundException;
 
-/**
- * Controller pour le calcul des résultats TSA.
- *
- * Le score est calculé en Java pur (ResultatService).
- * L'IA génère uniquement le plan personnalisé.
- */
+import java.util.List;
+
 @RestController
 @RequestMapping("/api/resultat")
 @RequiredArgsConstructor
@@ -24,83 +22,80 @@ import com.autiguide.autiguide.exception.ResourceNotFoundException;
 public class ResultatAIController {
 
     private final ResultatService resultatService;
-    private final PlanPersonnaliseRepository planRepository;
 
-    /**
-     * POST /api/resultat/calculer
-     * Calcule le score (Java pur) + génère le plan IA + sauvegarde en DB.
-     *
-     * Body JSON :
-     * {
-     *   "enfantId": 1,
-     *   "questions": ["Question 1", ...],
-     *   "reponses": [true, false, ...],
-     *   "age": 3   ← optionnel, calculé depuis la DB si absent
-     * }
-     */
+    // Calculer le résultat et générer le plan personnalisé
     @PostMapping("/calculer")
     public ResponseEntity<AIResponse> calculerEtGenererPlan(
-            @RequestBody Map<String, Object> body) {
+            @RequestBody CalculerResultatRequest request) {
 
-        Long enfantId = Long.valueOf(body.get("enfantId").toString());
-        List<String> questions = (List<String>) body.get("questions");
-        List<Boolean> reponses = (List<Boolean>) body.get("reponses");
+        // Vérifier les données reçues
+        if (request == null ||
+                request.getEnfantId() == null ||
+                request.getQuestionnaireId() == null ||
+                request.getReponses() == null ||
+                request.getReponses().isEmpty()) {
 
-        // Récupérer l'âge si fourni par le frontend
-        Integer age = null;
-        if (body.get("age") != null) {
-            age = Integer.valueOf(body.get("age").toString());
+            return ResponseEntity.badRequest().build();
         }
 
-        // Délégation au service (calcul Java pur + plan IA)
+        // Calculer et sauvegarder le résultat
         Resultat resultat = resultatService.calculerEtSauvegarder(
-                enfantId, questions, reponses, age
+                request.getEnfantId(),
+                request.getQuestionnaireId(),
+                request.getReponses(),
+                request.getAge()
         );
 
-        // Récupérer le plan sauvegardé
-        PlanPersonnalise plan = planRepository
-                .findByResultatId(resultat.getId())
-                .orElseThrow();
+        // Récupérer le plan personnalisé
+        PlanPersonnalise plan =
+                resultatService.consulterPlan(resultat.getId());
 
-        // Déterminer la tranche d'âge pour l'affichage
-        int ageEnfant = (age != null) ? age : resultat.getEnfant().calculerAge();
-        String tranche = ResultatService.determinerTranche(ageEnfant);
+        // Déterminer la tranche d'âge
+        int ageEnfant = request.getAge() != null
+                ? request.getAge()
+                : resultat.getEnfant().calculerAge();
 
-        return ResponseEntity.ok(new AIResponse(
+        String tranche =
+                ResultatService.determinerTranche(ageEnfant);
+
+        // Préparer la réponse
+        AIResponse response = new AIResponse(
                 resultat.getNiveauRisque().toString(),
                 String.valueOf(resultat.getScore()),
                 plan.getDescription(),
-                "✅ Score calculé (Java), plan généré (IA) — Tranche : " + tranche
-        ));
+                "Score calculé et plan généré — Tranche : " + tranche
+        );
+
+        return ResponseEntity.ok(response);
     }
 
-    /**
-     * GET /api/resultat/enfant/{enfantId}
-     * Consulter tous les résultats d'un enfant.
-     */
+    // Consulter les résultats d'un enfant
     @GetMapping("/enfant/{enfantId}")
     public ResponseEntity<?> consulterResultats(
             @PathVariable Long enfantId) {
 
-        List<Resultat> resultats = resultatService.consulterResultats(enfantId);
-
-        if (resultats.isEmpty()) {
-            return ResponseEntity.ok(
-                    Map.of("message", "Aucun résultat trouvé pour cet enfant")
-            );
-        }
-        return ResponseEntity.ok(resultats);
+        return ResponseEntity.ok(
+                resultatService.consulterResultats(enfantId)
+        );
     }
 
-    /**
-     * GET /api/resultat/{resultatId}/plan
-     * Consulter le plan personnalisé d'un résultat.
-     */
+    // Consulter les résultats avec les scores par catégorie
+    @GetMapping("/enfant/{enfantId}/details")
+    public ResponseEntity<List<ResultatDetailDTO>> consulterResultatsAvecDetails(
+            @PathVariable Long enfantId) {
+
+        return ResponseEntity.ok(
+                resultatService.consulterResultatsAvecDetails(enfantId)
+        );
+    }
+
+    // Consulter le plan personnalisé
     @GetMapping("/{resultatId}/plan")
-    public ResponseEntity<?> consulterPlan(
+    public ResponseEntity<PlanPersonnalise> consulterPlan(
             @PathVariable Long resultatId) {
 
-        PlanPersonnalise plan = resultatService.consulterPlan(resultatId);
-        return ResponseEntity.ok(plan);
+        return ResponseEntity.ok(
+                resultatService.consulterPlan(resultatId)
+        );
     }
 }

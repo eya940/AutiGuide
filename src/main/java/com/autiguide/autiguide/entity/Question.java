@@ -3,6 +3,7 @@ package com.autiguide.autiguide.entity;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import lombok.*;
+
 import java.util.List;
 
 @Entity
@@ -17,14 +18,25 @@ public class Question {
     private Long id;
 
     private String contenu;
+
     private int ordre;
+
+    @Column(length = 50)
+    private String categorie;
+
+    @Column(name = "reponse_a_risque")
+    private Boolean reponseARisque;
 
     @ManyToOne
     @JoinColumn(name = "questionnaire_id")
-    @JsonIgnore  // ← زيد هذا
+    @JsonIgnore
     private Questionnaire questionnaire;
 
-    @OneToMany(mappedBy = "question", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
-    @JsonIgnore  // ← زيد هذا
+    @OneToMany(
+        mappedBy = "question",
+        cascade = CascadeType.ALL,
+        fetch = FetchType.LAZY
+    )
+    @JsonIgnore
     private List<Reponse> reponses;
 }
